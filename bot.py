@@ -2,12 +2,15 @@
 """Telegram 收件箱机器人 - 将消息保存到 Obsidian vault"""
 
 import os
+import re
 import sys
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import requests
+from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 from telegram import Update
 from telegram.ext import (
@@ -34,6 +37,7 @@ INBOX_DIR = os.environ.get("INBOX_DIR", "每日感悟")
 ATTACHMENTS_DIR = os.environ.get("ATTACHMENTS_DIR", "每日感悟/attachments")
 TIMEZONE = os.environ.get("TIMEZONE", "Asia/Shanghai")
 TELEGRAM_PROXY_URL = os.environ.get("TELEGRAM_PROXY_URL", "").strip() or None
+URL_FETCH_TIMEOUT = int(os.environ.get("URL_FETCH_TIMEOUT", "5"))
 
 if not TELEGRAM_BOT_TOKEN:
     print("ERROR: TELEGRAM_BOT_TOKEN 未在 .env 中配置", file=sys.stderr)
@@ -98,6 +102,36 @@ def attachment_filename(extension: str) -> str:
     return now_local().strftime("%Y-%m-%d-%H%M%S") + "." + extension.lstrip(".")
 
 
+# ============ 4. URL 标题抓取 ============
+
+URL_REGEX = re.compile(r"https?://[^\s]+")
+
+def extract_urls(text: str) -> list[str]:
+    return URL_REGEX.findall(text or "")
+
+def fetch_url_title(url: str) -> str | None:
+    """抓取 URL 的 <title>,失败/超时/非 HTML 返回 None。"""
+    proxies = None
+    if TELEGRAM_PROXY_URL:
+        proxies = {"http": TELEGRAM_PROXY_URL, "https": TELEGRAM_PROXY_URL}
+    try:
+        resp = requests.get(
+            url,
+            timeout=URL_FETCH_TIMEOUT,
+            headers={"User-Agent": "Mozilla/5.0 (telegram-inbox-bot)"},
+            allow_redirects=True,
+            proxies=proxies,
+        )
+        if "text/html" not in resp.headers.get("Content-Type", ""):
+            return None
+        soup = BeautifulSoup(resp.text, "html.parser")
+        if soup.title and soup.title.string:
+            return soup.title.string.strip()
+    except Exception:
+        return None
+    return None
+
+
 # ============ 6. 鉴权中间件 ============
 
 def require_auth(handler):
@@ -132,7 +166,30 @@ async def handle_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 @require_auth
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text or ""
-    append_section("文字", text)
+    urls = extract_urls(text)
+    is_forward = bool(update.message.forward_origin)
+
+    if urls or is_forward:
+        lines = []
+        for url in urls:
+            title = fetch_url_title(url)
+            lines.append(f"🔗 {url}")
+            if title:
+                lines.append(f"> 标题: {title}")
+        if is_forward:
+            origin = update.message.forward_origin
+            origin_name = getattr(origin, "sender_user_name", None) \
+                or getattr(getattr(origin, "chat", None), "title", None) \
+                or "未知来源"
+            lines.append(f"> 转发自: {origin_name}")
+        lines.append("")
+        lines.append("转发原文:" if is_forward else "正文:")
+        lines.append(text)
+        kind = "链接" if urls else "转发"
+        append_section(kind, "\n".join(lines))
+    else:
+        append_section("文字", text)
+
     await update.message.reply_text("✓ 已收")
 
 
