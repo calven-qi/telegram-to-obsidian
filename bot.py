@@ -3,8 +3,10 @@
 
 import os
 import sys
+from datetime import datetime
 from functools import wraps
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 from telegram import Update
@@ -12,6 +14,8 @@ from telegram.ext import (
     Application,
     CommandHandler,
     ContextTypes,
+    MessageHandler,
+    filters,
 )
 from telegram.request import HTTPXRequest
 
@@ -37,6 +41,50 @@ if not TELEGRAM_BOT_TOKEN:
 if not VAULT_ROOT.exists():
     print(f"ERROR: VAULT_ROOT 不存在: {VAULT_ROOT}", file=sys.stderr)
     sys.exit(1)
+
+
+# ============ 2. 辅助函数 ============
+
+def now_local():
+    return datetime.now(ZoneInfo(TIMEZONE))
+
+def today_inbox_path() -> Path:
+    """返回当天的 inbox 文件路径,若父目录缺失则创建。"""
+    today = now_local().strftime("%Y-%m-%d")
+    inbox_dir = VAULT_ROOT / INBOX_DIR
+    inbox_dir.mkdir(parents=True, exist_ok=True)
+    return inbox_dir / f"{today}-telegram-inbox.md"
+
+def attachments_dir() -> Path:
+    d = VAULT_ROOT / ATTACHMENTS_DIR
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+def frontmatter_for_today() -> str:
+    today = now_local().strftime("%Y-%m-%d")
+    return (
+        "---\n"
+        f"title: \"{today} Telegram 收件箱\"\n"
+        f"date: {today}\n"
+        "tags:\n"
+        "  - telegram\n"
+        "  - inbox\n"
+        "  - 每日感悟\n"
+        "source: telegram-bot\n"
+        "---\n\n"
+    )
+
+def append_section(kind_label: str, body: str):
+    """把一条消息以 `## HH:MM · 类型` 块追加到当天 inbox 文件。"""
+    path = today_inbox_path()
+    hhmm = now_local().strftime("%H:%M")
+
+    if not path.exists():
+        path.write_text(frontmatter_for_today(), encoding="utf-8")
+
+    section = f"## {hhmm} · {kind_label}\n{body}\n\n---\n\n"
+    with path.open("a", encoding="utf-8") as f:
+        f.write(section)
 
 
 # ============ 6. 鉴权中间件 ============
@@ -70,6 +118,13 @@ async def handle_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+@require_auth
+async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = update.message.text or ""
+    append_section("文字", text)
+    await update.message.reply_text("✓ 已收")
+
+
 # ============ 7. main ============
 
 def make_request(read_timeout: float = 30.0) -> HTTPXRequest:
@@ -95,6 +150,7 @@ def main():
         .build()
     )
     app.add_handler(CommandHandler("start", handle_start))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 
