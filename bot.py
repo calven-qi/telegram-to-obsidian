@@ -209,6 +209,21 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("✓ 已收")
 
 
+@require_auth
+async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    voice = update.message.voice
+    fname = attachment_filename("ogg")
+    dest = attachments_dir() / fname
+    await download_telegram_file(voice.file_id, dest, context)
+
+    body = (
+        f"> 原音: ![[{fname}]]\n"
+        f"> ⚠️ 转写未配置,只留原音"
+    )
+    append_section("语音", body)
+    await update.message.reply_text("✓ 已收(暂无转写)")
+
+
 # ============ 7. main ============
 
 def make_request(read_timeout: float = 30.0) -> HTTPXRequest:
@@ -236,6 +251,7 @@ def main():
     app.add_handler(CommandHandler("start", handle_start))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
     app.add_handler(MessageHandler(filters.PHOTO, handle_photo))
+    app.add_handler(MessageHandler(filters.VOICE, handle_voice))
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 
