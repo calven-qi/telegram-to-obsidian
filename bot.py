@@ -87,6 +87,17 @@ def append_section(kind_label: str, body: str):
         f.write(section)
 
 
+async def download_telegram_file(file_id: str, dest: Path, context: ContextTypes.DEFAULT_TYPE):
+    """下载 Telegram 文件到指定路径。"""
+    tg_file = await context.bot.get_file(file_id)
+    await tg_file.download_to_drive(custom_path=str(dest))
+
+
+def attachment_filename(extension: str) -> str:
+    """返回时间戳风格的附件文件名。"""
+    return now_local().strftime("%Y-%m-%d-%H%M%S") + "." + extension.lstrip(".")
+
+
 # ============ 6. 鉴权中间件 ============
 
 def require_auth(handler):
@@ -125,6 +136,22 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("✓ 已收")
 
 
+@require_auth
+async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    photo = update.message.photo[-1]  # 最大分辨率版本
+    fname = attachment_filename("jpg")
+    dest = attachments_dir() / fname
+    await download_telegram_file(photo.file_id, dest, context)
+
+    caption = update.message.caption
+    body = f"![[{fname}]]"
+    if caption:
+        body += f"\n> 配文: {caption}"
+
+    append_section("图片", body)
+    await update.message.reply_text("✓ 已收")
+
+
 # ============ 7. main ============
 
 def make_request(read_timeout: float = 30.0) -> HTTPXRequest:
@@ -151,6 +178,7 @@ def main():
     )
     app.add_handler(CommandHandler("start", handle_start))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
+    app.add_handler(MessageHandler(filters.PHOTO, handle_photo))
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 
