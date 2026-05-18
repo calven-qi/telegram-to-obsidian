@@ -16,7 +16,6 @@ from zoneinfo import ZoneInfo
 import requests
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
-from openai import OpenAI
 from telegram import Update
 from telegram.ext import (
     Application,
@@ -62,10 +61,6 @@ ATTACHMENTS_DIR = os.environ.get("ATTACHMENTS_DIR", "每日感悟/attachments")
 TIMEZONE = os.environ.get("TIMEZONE", "Asia/Shanghai")
 TELEGRAM_PROXY_URL = os.environ.get("TELEGRAM_PROXY_URL", "").strip() or None
 URL_FETCH_TIMEOUT = int(os.environ.get("URL_FETCH_TIMEOUT", "5"))
-OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "").strip()
-OPENAI_WHISPER_MODEL = os.environ.get("OPENAI_WHISPER_MODEL", "whisper-1")
-WHISPER_LANGUAGE = os.environ.get("WHISPER_LANGUAGE", "zh")
-WHISPER_TIMEOUT = int(os.environ.get("WHISPER_TIMEOUT", "60"))
 
 if not TELEGRAM_BOT_TOKEN:
     logger.error("TELEGRAM_BOT_TOKEN 未在 .env 中配置")
@@ -150,27 +145,6 @@ def write_dead_letter(update: Update, error: Exception):
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
     except Exception as e:
         logger.error(f"dead_letter write FAILED: {e}")
-
-
-# ============ 3. 转写适配器 ============
-
-_openai_client = OpenAI(api_key=OPENAI_API_KEY, timeout=WHISPER_TIMEOUT) if OPENAI_API_KEY else None
-
-def transcribe_voice(audio_path: Path) -> str | None:
-    """调用 Whisper 转写,未配 Key 或失败返回 None。"""
-    if _openai_client is None:
-        return None
-    try:
-        with audio_path.open("rb") as f:
-            resp = _openai_client.audio.transcriptions.create(
-                model=OPENAI_WHISPER_MODEL,
-                file=f,
-                language=WHISPER_LANGUAGE,
-            )
-        return (resp.text or "").strip() or None
-    except Exception as e:
-        logger.warning(f"whisper failed: {e}")
-        return None
 
 
 # ============ 4. URL 标题抓取 ============
@@ -299,32 +273,9 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
         dest = attachments_dir() / fname
         await download_telegram_file(voice.file_id, dest, context)
 
-        transcript = transcribe_voice(dest)
-
-        if transcript:
-            body = (
-                f"> 原音: ![[{fname}]]\n"
-                f"> 转写引擎: {OPENAI_WHISPER_MODEL}\n\n"
-                f"{transcript}"
-            )
-            append_section("语音转写", body)
-            reply = "✓ 已收 + 转写完成"
-        elif _openai_client is None:
-            body = (
-                f"> 原音: ![[{fname}]]\n"
-                f"> ⚠️ 转写未配置,只留原音"
-            )
-            append_section("语音", body)
-            reply = "✓ 已收(暂无转写)"
-        else:
-            body = (
-                f"> 原音: ![[{fname}]]\n"
-                f"> ⚠️ 转写失败,见原音"
-            )
-            append_section("语音", body)
-            reply = "✓ 已收(转写失败,见原音)"
-
-        await update.message.reply_text(reply)
+        body = f"> 原音: ![[{fname}]]"
+        append_section("语音", body)
+        await update.message.reply_text("✓ 已收(原音)")
     except Exception as e:
         write_dead_letter(update, e)
         await update.message.reply_text("⚠️ 处理出错但消息已暂存(见 dead_letter.jsonl)")
