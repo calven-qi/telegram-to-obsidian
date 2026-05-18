@@ -3,16 +3,16 @@
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.caoqi.telegram-inbox-bot</string>
+    <string>com.example.telegram-inbox-bot</string>
 
     <key>ProgramArguments</key>
     <array>
-        <string>/Users/calvenqi/telegram-inbox-bot/.venv/bin/python</string>
-        <string>/Users/calvenqi/telegram-inbox-bot/bot.py</string>
+        <string>/Users/YOUR_USERNAME/telegram-inbox-bot/.venv/bin/python</string>
+        <string>/Users/YOUR_USERNAME/telegram-inbox-bot/bot.py</string>
     </array>
 
     <key>WorkingDirectory</key>
-    <string>/Users/calvenqi/telegram-inbox-bot</string>
+    <string>/Users/YOUR_USERNAME/telegram-inbox-bot</string>
 
     <key>RunAtLoad</key>
     <true/>
@@ -24,10 +24,10 @@
     <integer>30</integer>
 
     <key>StandardOutPath</key>
-    <string>/Users/calvenqi/telegram-inbox-bot/logs/stdout.log</string>
+    <string>/Users/YOUR_USERNAME/telegram-inbox-bot/logs/stdout.log</string>
 
     <key>StandardErrorPath</key>
-    <string>/Users/calvenqi/telegram-inbox-bot/logs/stderr.log</string>
+    <string>/Users/YOUR_USERNAME/telegram-inbox-bot/logs/stderr.log</string>
 
     <key>EnvironmentVariables</key>
     <dict>
