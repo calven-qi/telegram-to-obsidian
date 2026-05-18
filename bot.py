@@ -2,12 +2,14 @@
 """Telegram 收件箱机器人 - 将消息保存到 Obsidian vault"""
 
 import json
+import logging
 import os
 import re
 import sys
 import traceback
 from datetime import datetime
 from functools import wraps
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -24,6 +26,25 @@ from telegram.ext import (
     filters,
 )
 from telegram.request import HTTPXRequest
+
+# ============ 0. 日志配置 ============
+
+LOG_DIR = Path(__file__).parent / "logs"
+LOG_DIR.mkdir(exist_ok=True)
+LOG_FILE = LOG_DIR / "bot.log"
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s | %(message)s",
+    handlers=[
+        RotatingFileHandler(LOG_FILE, maxBytes=10 * 1024 * 1024, backupCount=5, encoding="utf-8"),
+        logging.StreamHandler(sys.stderr),
+    ],
+)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("telegram").setLevel(logging.WARNING)
+logger = logging.getLogger("inbox-bot")
+
 
 # ============ 1. 配置加载 ============
 
@@ -47,10 +68,10 @@ WHISPER_LANGUAGE = os.environ.get("WHISPER_LANGUAGE", "zh")
 WHISPER_TIMEOUT = int(os.environ.get("WHISPER_TIMEOUT", "60"))
 
 if not TELEGRAM_BOT_TOKEN:
-    print("ERROR: TELEGRAM_BOT_TOKEN 未在 .env 中配置", file=sys.stderr)
+    logger.error("TELEGRAM_BOT_TOKEN 未在 .env 中配置")
     sys.exit(1)
 if not VAULT_ROOT.exists():
-    print(f"ERROR: VAULT_ROOT 不存在: {VAULT_ROOT}", file=sys.stderr)
+    logger.error(f"VAULT_ROOT 不存在: {VAULT_ROOT}")
     sys.exit(1)
 
 
@@ -128,7 +149,7 @@ def write_dead_letter(update: Update, error: Exception):
         with DEAD_LETTER_FILE.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
     except Exception as e:
-        print(f"[bot] dead_letter write FAILED: {e}", file=sys.stderr)
+        logger.error(f"dead_letter write FAILED: {e}")
 
 
 # ============ 3. 转写适配器 ============
@@ -148,7 +169,7 @@ def transcribe_voice(audio_path: Path) -> str | None:
             )
         return (resp.text or "").strip() or None
     except Exception as e:
-        print(f"[bot] whisper failed: {e}", file=sys.stderr)
+        logger.warning(f"whisper failed: {e}")
         return None
 
 
@@ -216,6 +237,7 @@ async def handle_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 @require_auth
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
+        logger.info(f"text msg from {update.effective_user.id}, len={len(update.message.text or '')}")
         text = update.message.text or ""
         urls = extract_urls(text)
         is_forward = bool(update.message.forward_origin)
@@ -250,6 +272,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 @require_auth
 async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
+        logger.info(f"photo msg from {update.effective_user.id}, has_caption={bool(update.message.caption)}")
         photo = update.message.photo[-1]  # 最大分辨率版本
         fname = attachment_filename("jpg")
         dest = attachments_dir() / fname
@@ -270,6 +293,7 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
 @require_auth
 async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
+        logger.info(f"voice msg from {update.effective_user.id}, duration={update.message.voice.duration}s")
         voice = update.message.voice
         fname = attachment_filename("ogg")
         dest = attachments_dir() / fname
@@ -322,7 +346,7 @@ def make_request(read_timeout: float = 30.0) -> HTTPXRequest:
 
 
 def main():
-    print(f"[bot] starting, vault={VAULT_ROOT}, allowed_users={TELEGRAM_ALLOWED_USER_IDS or 'NONE'}, proxy={TELEGRAM_PROXY_URL or 'env-default'}")
+    logger.info(f"starting, vault={VAULT_ROOT}, allowed_users={TELEGRAM_ALLOWED_USER_IDS or 'NONE'}, proxy={TELEGRAM_PROXY_URL or 'env-default'}")
     app = (
         Application.builder()
         .token(TELEGRAM_BOT_TOKEN)
