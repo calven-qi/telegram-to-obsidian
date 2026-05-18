@@ -1,0 +1,7 @@
+.venv/
+.env
+logs/
+dead_letter.jsonl
+__pycache__/
+*.pyc
+.DS_Store
