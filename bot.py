@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Telegram 收件箱机器人 - 将消息保存到 Obsidian vault"""
 
+import json
 import os
 import re
 import sys
+import traceback
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
@@ -107,6 +109,28 @@ def attachment_filename(extension: str) -> str:
     return now_local().strftime("%Y-%m-%d-%H%M%S") + "." + extension.lstrip(".")
 
 
+DEAD_LETTER_FILE = Path(__file__).parent / "dead_letter.jsonl"
+
+def write_dead_letter(update: Update, error: Exception):
+    """把出错的消息以 JSON 一行追加到 dead_letter.jsonl。"""
+    record = {
+        "timestamp": now_local().isoformat(),
+        "user_id": update.effective_user.id if update.effective_user else None,
+        "message_id": update.message.message_id if update.message else None,
+        "text": update.message.text if update.message else None,
+        "caption": update.message.caption if update.message else None,
+        "has_voice": bool(update.message and update.message.voice),
+        "has_photo": bool(update.message and update.message.photo),
+        "error": f"{type(error).__name__}: {error}",
+        "traceback": traceback.format_exc(),
+    }
+    try:
+        with DEAD_LETTER_FILE.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except Exception as e:
+        print(f"[bot] dead_letter write FAILED: {e}", file=sys.stderr)
+
+
 # ============ 3. 转写适配器 ============
 
 _openai_client = OpenAI(api_key=OPENAI_API_KEY, timeout=WHISPER_TIMEOUT) if OPENAI_API_KEY else None
@@ -191,83 +215,95 @@ async def handle_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 @require_auth
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = update.message.text or ""
-    urls = extract_urls(text)
-    is_forward = bool(update.message.forward_origin)
+    try:
+        text = update.message.text or ""
+        urls = extract_urls(text)
+        is_forward = bool(update.message.forward_origin)
 
-    if urls or is_forward:
-        lines = []
-        for url in urls:
-            title = fetch_url_title(url)
-            lines.append(f"🔗 {url}")
-            if title:
-                lines.append(f"> 标题: {title}")
-        if is_forward:
-            origin = update.message.forward_origin
-            origin_name = getattr(origin, "sender_user_name", None) \
-                or getattr(getattr(origin, "chat", None), "title", None) \
-                or "未知来源"
-            lines.append(f"> 转发自: {origin_name}")
-        lines.append("")
-        lines.append("转发原文:" if is_forward else "正文:")
-        lines.append(text)
-        kind = "链接" if urls else "转发"
-        append_section(kind, "\n".join(lines))
-    else:
-        append_section("文字", text)
+        if urls or is_forward:
+            lines = []
+            for url in urls:
+                title = fetch_url_title(url)
+                lines.append(f"🔗 {url}")
+                if title:
+                    lines.append(f"> 标题: {title}")
+            if is_forward:
+                origin = update.message.forward_origin
+                origin_name = getattr(origin, "sender_user_name", None) \
+                    or getattr(getattr(origin, "chat", None), "title", None) \
+                    or "未知来源"
+                lines.append(f"> 转发自: {origin_name}")
+            lines.append("")
+            lines.append("转发原文:" if is_forward else "正文:")
+            lines.append(text)
+            kind = "链接" if urls else "转发"
+            append_section(kind, "\n".join(lines))
+        else:
+            append_section("文字", text)
 
-    await update.message.reply_text("✓ 已收")
+        await update.message.reply_text("✓ 已收")
+    except Exception as e:
+        write_dead_letter(update, e)
+        await update.message.reply_text("⚠️ 处理出错但消息已暂存(见 dead_letter.jsonl)")
 
 
 @require_auth
 async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    photo = update.message.photo[-1]  # 最大分辨率版本
-    fname = attachment_filename("jpg")
-    dest = attachments_dir() / fname
-    await download_telegram_file(photo.file_id, dest, context)
+    try:
+        photo = update.message.photo[-1]  # 最大分辨率版本
+        fname = attachment_filename("jpg")
+        dest = attachments_dir() / fname
+        await download_telegram_file(photo.file_id, dest, context)
 
-    caption = update.message.caption
-    body = f"![[{fname}]]"
-    if caption:
-        body += f"\n> 配文: {caption}"
+        caption = update.message.caption
+        body = f"![[{fname}]]"
+        if caption:
+            body += f"\n> 配文: {caption}"
 
-    append_section("图片", body)
-    await update.message.reply_text("✓ 已收")
+        append_section("图片", body)
+        await update.message.reply_text("✓ 已收")
+    except Exception as e:
+        write_dead_letter(update, e)
+        await update.message.reply_text("⚠️ 处理出错但消息已暂存(见 dead_letter.jsonl)")
 
 
 @require_auth
 async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    voice = update.message.voice
-    fname = attachment_filename("ogg")
-    dest = attachments_dir() / fname
-    await download_telegram_file(voice.file_id, dest, context)
+    try:
+        voice = update.message.voice
+        fname = attachment_filename("ogg")
+        dest = attachments_dir() / fname
+        await download_telegram_file(voice.file_id, dest, context)
 
-    transcript = transcribe_voice(dest)
+        transcript = transcribe_voice(dest)
 
-    if transcript:
-        body = (
-            f"> 原音: ![[{fname}]]\n"
-            f"> 转写引擎: {OPENAI_WHISPER_MODEL}\n\n"
-            f"{transcript}"
-        )
-        append_section("语音转写", body)
-        reply = "✓ 已收 + 转写完成"
-    elif _openai_client is None:
-        body = (
-            f"> 原音: ![[{fname}]]\n"
-            f"> ⚠️ 转写未配置,只留原音"
-        )
-        append_section("语音", body)
-        reply = "✓ 已收(暂无转写)"
-    else:
-        body = (
-            f"> 原音: ![[{fname}]]\n"
-            f"> ⚠️ 转写失败,见原音"
-        )
-        append_section("语音", body)
-        reply = "✓ 已收(转写失败,见原音)"
+        if transcript:
+            body = (
+                f"> 原音: ![[{fname}]]\n"
+                f"> 转写引擎: {OPENAI_WHISPER_MODEL}\n\n"
+                f"{transcript}"
+            )
+            append_section("语音转写", body)
+            reply = "✓ 已收 + 转写完成"
+        elif _openai_client is None:
+            body = (
+                f"> 原音: ![[{fname}]]\n"
+                f"> ⚠️ 转写未配置,只留原音"
+            )
+            append_section("语音", body)
+            reply = "✓ 已收(暂无转写)"
+        else:
+            body = (
+                f"> 原音: ![[{fname}]]\n"
+                f"> ⚠️ 转写失败,见原音"
+            )
+            append_section("语音", body)
+            reply = "✓ 已收(转写失败,见原音)"
 
-    await update.message.reply_text(reply)
+        await update.message.reply_text(reply)
+    except Exception as e:
+        write_dead_letter(update, e)
+        await update.message.reply_text("⚠️ 处理出错但消息已暂存(见 dead_letter.jsonl)")
 
 
 # ============ 7. main ============
