@@ -56,8 +56,7 @@ TELEGRAM_ALLOWED_USER_IDS = {
     if uid.strip()
 }
 VAULT_ROOT = Path(os.environ.get("VAULT_ROOT", "")).expanduser()
-INBOX_DIR = os.environ.get("INBOX_DIR", "每日感悟")
-ATTACHMENTS_DIR = os.environ.get("ATTACHMENTS_DIR", "每日感悟/attachments")
+INBOX_DIR = os.environ.get("INBOX_DIR", "00_收件箱")
 TIMEZONE = os.environ.get("TIMEZONE", "Asia/Shanghai")
 TELEGRAM_PROXY_URL = os.environ.get("TELEGRAM_PROXY_URL", "").strip() or None
 URL_FETCH_TIMEOUT = int(os.environ.get("URL_FETCH_TIMEOUT", "5"))
@@ -75,17 +74,20 @@ if not VAULT_ROOT.exists():
 def now_local():
     return datetime.now(ZoneInfo(TIMEZONE))
 
-def today_inbox_path() -> Path:
-    """返回当天的 inbox 文件路径,若父目录缺失则创建。"""
+def today_folder() -> Path:
+    """返回当天的 telegram 子文件夹 (00_收件箱/YYYY-MM-DD-telegram/),不存在则创建。"""
     today = now_local().strftime("%Y-%m-%d")
-    inbox_dir = VAULT_ROOT / INBOX_DIR
-    inbox_dir.mkdir(parents=True, exist_ok=True)
-    return inbox_dir / f"{today}-telegram-inbox.md"
+    folder = VAULT_ROOT / INBOX_DIR / f"{today}-telegram"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+def today_inbox_path() -> Path:
+    """当天聚合 markdown,文字/链接/转发都追加到这里。"""
+    return today_folder() / "index.md"
 
 def attachments_dir() -> Path:
-    d = VAULT_ROOT / ATTACHMENTS_DIR
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    """附件 (图片/语音) 与 index.md 同目录,便于整块归档/迁移。"""
+    return today_folder()
 
 def frontmatter_for_today() -> str:
     today = now_local().strftime("%Y-%m-%d")
@@ -96,7 +98,6 @@ def frontmatter_for_today() -> str:
         "tags:\n"
         "  - telegram\n"
         "  - inbox\n"
-        "  - 每日感悟\n"
         "source: telegram-bot\n"
         "---\n\n"
     )

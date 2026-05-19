@@ -10,21 +10,21 @@ Telegram → Obsidian vault 快速捕获机器人。给 bot 发消息(文字 / �
                                                        └─ launchd 守护:开机自启 + 崩溃 30 秒内自动重启
 ```
 
-落地结构(以 2026-05-18 为例):
+落地结构(以 2026-05-19 为例,每天一个独立文件夹,便于整块归档/迁移):
 
 ```
-<vault>/每日感悟/
-  ├── 2026-05-18-telegram-inbox.md     # 按天聚合,frontmatter + 每条 `## HH:MM · 类型` section
-  └── attachments/
-      ├── 2026-05-18-110205.jpg
-      └── 2026-05-18-104511.ogg
+<vault>/<INBOX_DIR>/
+  └── 2026-05-19-telegram/             # 按天分文件夹
+      ├── index.md                     # 文字/链接/转发按时间追加,frontmatter + 每条 `## HH:MM · 类型` section
+      ├── 2026-05-19-091716.jpg        # 图片附件,与 index.md 同目录
+      └── 2026-05-19-091803.ogg        # 语音附件,与 index.md 同目录
 ```
 
 ## 已实现功能
 
-- [x] 文字消息 → vault 当天 inbox(`<vault>/每日感悟/YYYY-MM-DD-telegram-inbox.md`)
-- [x] 图片消息(含 caption)→ 嵌入 vault,原图存 `attachments/`
-- [x] 语音消息 → 仅存原音 `.ogg` 到 `attachments/`,vault 嵌 wikilink(不转写)
+- [x] 文字消息 → vault 当天文件夹的 `index.md`(`<vault>/<INBOX_DIR>/YYYY-MM-DD-telegram/index.md`)
+- [x] 图片消息(含 caption)→ 嵌入 vault,原图与 `index.md` 同目录
+- [x] 语音消息 → 仅存原音 `.ogg` 与 `index.md` 同目录,markdown 嵌 wikilink(不转写)
 - [x] 转发消息 / 链接 → 抓 `<title>`,失败降级
 - [x] 鉴权白名单(陌生人发消息只回 user_id,不污染 vault)
 - [x] 失败兜底 `dead_letter.jsonl`,消息绝不丢
